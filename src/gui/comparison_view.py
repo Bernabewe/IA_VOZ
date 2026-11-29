@@ -6,16 +6,19 @@ Este panel vive DENTRO de la ventana principal (misma página, mismo scroll).
 No contiene lógica de reconocimiento. Solo:
   - graba el audio (src.data.mic_recorder)
   - se lo entrega a MultiModelRunner (src.models.multi_model_runner), que ejecuta los tres modelos
+  - transcribe la frase UNA vez con Whisper y verifica que el nombre dicho coincida con la voz
   - muestra lo que devuelve: tabla individual, comparación general y gráficas
 
 Las gráficas leen results/evaluation_summary.csv y results/evaluation_by_mic.csv,
 generados por:  python -m src.models.evaluate_all
 Si esos archivos no existen, se avisa y no se dibuja nada inventado.
 
-La ventana principal le entrega tres funciones (así el panel no depende de ella):
+La ventana principal le entrega cinco funciones (así el panel no depende de ella):
   get_microphone()        -> (id_del_dispositivo, etiqueta)   micrófono elegido arriba
   can_start()             -> True si la app no está grabando ni cargando
   on_busy_change(ocupado) -> avisa a la app para bloquear/desbloquear sus controles
+  get_thresholds()        -> {modelo: umbral}   los que quedaron en los sliders
+  get_detector()          -> el PhraseDetector (Whisper) que ya cargó la ventana principal
 """
 import sys
 from pathlib import Path
@@ -34,6 +37,7 @@ import customtkinter as ctk
 
 from src.data.mic_recorder import record_audio_to_wav
 from src.models.model_factory import available_models
+from src.models.phrase_detector import PhraseDetector
 
 # ---------------------------------------------------------------
 # Paleta (la misma de app.py)
@@ -53,12 +57,17 @@ BTN_TEXT = "Grabar y comparar los 3 modelos   ·   4.0 s"
 RESULTS_DIR = "results"
 CHART_H = 250
 
+# Filas de la tabla A (se arma recorriendo esta lista)
 ROW_NAMES = [
     ("speaker", "Hablante identificado"),
     ("score", "Similitud coseno"),
     ("threshold", "Umbral usado"),
+    ("zscore", "Z-Score (qué tanto destaca)"),
+    ("margin", "Margen sobre el 2º lugar"),
     ("seconds", "Tiempo de procesamiento"),
-    ("status", "Estado de reconocimiento"),
+    ("status", "Estado de la voz"),
+    ("reason", "Motivo"),
+    ("identity", "Verificación final (voz + nombre)"),
 ]
 
 
@@ -134,11 +143,14 @@ def draw_grouped_bars(canvas, title, categories, series, decimals=1, width=640, 
 # Panel de comparación (se coloca dentro de la página principal)
 # ---------------------------------------------------------------
 class ComparisonPanel(ctk.CTkFrame):
-    def __init__(self, master, get_microphone, can_start, on_busy_change):
+    def __init__(self, master, get_microphone, can_start, on_busy_change,
+                 get_thresholds=None, get_detector=None):
         super().__init__(master, fg_color="transparent")
         self.get_microphone = get_microphone
         self.can_start = can_start
         self.on_busy_change = on_busy_change
+        self.get_thresholds = get_thresholds    # {modelo: umbral} de los sliders
+        self.get_detector = get_detector        # PhraseDetector (Whisper) de la ventana principal
 
         self.model_names = available_models()
         self.runner = None           # se carga la primera vez que se compara
@@ -161,7 +173,7 @@ class ComparisonPanel(ctk.CTkFrame):
         ctk.CTkLabel(self, text="Comparación de los tres modelos", text_color=TEXT,
                      font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", pady=(0, 2))
         ctk.CTkLabel(self, text="Una sola grabación, procesada por los tres modelos. "
-                                "Usa el micrófono elegido arriba.",
+                                "Usa el micrófono elegido arriba. Di «Yo soy (tu nombre)».",
                      text_color=MUTED, font=ctk.CTkFont(size=13), wraplength=640,
                      justify="left").pack(anchor="w")
         self.lbl_status = ctk.CTkLabel(self, text="Pulsa el botón para grabar y comparar.",
@@ -180,6 +192,13 @@ class ComparisonPanel(ctk.CTkFrame):
         card_table = self._card()
         card_table.pack(fill="x", pady=(0, 14))
         self._section(card_table, "A · Resultados individuales (misma grabación)").pack(anchor="w", padx=24, pady=(18, 8))
+
+        # Frase que escuchó Whisper (es la misma para los tres modelos)
+        self.lbl_phrase = ctk.CTkLabel(card_table, text="Frase detectada: —", text_color=TEXT,
+                                       wraplength=620, justify="left",
+                                       font=ctk.CTkFont(size=14, slant="italic"))
+        self.lbl_phrase.pack(anchor="w", padx=24, pady=(0, 8))
+
         grid = ctk.CTkFrame(card_table, fg_color="transparent")
         grid.pack(fill="x", padx=24, pady=(0, 18))
         for col in range(len(self.model_names) + 1):
@@ -247,6 +266,7 @@ class ComparisonPanel(ctk.CTkFrame):
         self.btn_record.configure(state="disabled", text="Preparando...")
         for cell in self.cells.values():
             cell.configure(text="—", text_color=TEXT)
+        self.lbl_phrase.configure(text="Frase detectada: —")
         self.lbl_general.configure(text="Procesando...")
         threading.Thread(target=self._comparison_task, args=(device_id, mic_label), daemon=True).start()
 
@@ -257,7 +277,8 @@ class ComparisonPanel(ctk.CTkFrame):
                 self.after(0, lambda: self._set_status(
                     "Cargando los 3 modelos (solo la primera vez, puede tardar)...", WARN))
                 from src.models.multi_model_runner import MultiModelRunner   # import diferido
-                self.runner = MultiModelRunner()
+                # calibration_path="" -> no se lee calibration.json: los umbrales los ponen los sliders
+                self.runner = MultiModelRunner(calibration_path="")
 
             self.after(0, lambda: self.btn_record.configure(text="Grabando... ¡Habla ahora!"))
             self.after(0, lambda: self._set_status("Capturando 4.0 segundos...", ACCENT))
@@ -265,8 +286,27 @@ class ComparisonPanel(ctk.CTkFrame):
                                            duration_sec=4.0, device_id=device_id)
 
             self.after(0, lambda: self.btn_record.configure(text="Analizando con los 3 modelos..."))
+
+            # Cada modelo decide con el umbral que quedó en su slider
+            if self.get_thresholds is not None:
+                for name, tau in self.get_thresholds().items():
+                    if name in self.runner.matchers:
+                        self.runner.matchers[name].threshold = tau
+
             result = self.runner.run(wav_path, mic=mic_label)      # los tres, misma grabación
-            self.after(0, lambda: self._show_result(result))
+
+            # Whisper transcribe UNA sola vez: la frase es la misma para los tres modelos
+            phrase, has_claim, claimed = "", False, None
+            if result.audio_ok:
+                detector = self.get_detector() if self.get_detector is not None else None
+                if detector is None:
+                    raise RuntimeError("Whisper no está cargado.")
+                self.after(0, lambda: self.btn_record.configure(text="Transcribiendo la frase..."))
+                phrase = detector.transcribe(wav_path)
+                names = next((m.speaker_names for m in self.runner.matchers.values()), [])
+                has_claim, claimed = PhraseDetector.parse_claim(phrase, names)
+
+            self.after(0, lambda: self._show_result(result, phrase, has_claim, claimed))
         except Exception as e:
             traceback.print_exc()
             msg = str(e)
@@ -279,19 +319,33 @@ class ComparisonPanel(ctk.CTkFrame):
         self.on_busy_change(False)           # la app desbloquea sus controles
 
     # ----- Mostrar resultados -----
-    def _show_result(self, result):
+    def _show_result(self, result, phrase="", has_claim=False, claimed=None):
         if not result.audio_ok:
             self.lbl_general.configure(text="La grabación no pasó la validación; no se ejecutó ningún modelo.")
             self._finish(f"Audio inválido: {result.audio_error}", BAD)
             return
 
+        # Frase que escuchó Whisper
+        self.lbl_phrase.configure(text=f"Frase detectada: “{phrase or '(nada)'}”")
+
         for name in self.model_names:
             r = result.results.get(name)
             if r is not None:
                 self._fill_column(name, r)
+                # Verificación final: la voz Y el nombre dicho deben coincidir
+                text, color, _ = self._identity_verdict(r, has_claim, claimed)
+                self._set("identity", name, text, color)
 
-        self.lbl_general.configure(text=self._general_text(result))
-        if self.runner.load_errors:
+        verified = [n for n in self.model_names
+                    if n in result.results and self._identity_verdict(result.results[n], has_claim, claimed)[2]]
+        if not has_claim:
+            identity_line = "• No se detectó «yo soy» en la frase: ningún modelo puede verificar la identidad."
+        else:
+            names_text = ", ".join(verified) if verified else "ningún modelo"
+            identity_line = f"• Identidad verificada (la voz y el nombre dicho coinciden) en: {names_text}."
+
+        self.lbl_general.configure(text=self._general_text(result, identity_line))
+        if self.runner is not None and self.runner.load_errors:
             failed = "; ".join(f"{k}: {v[:80]}" for k, v in self.runner.load_errors.items())
             self._finish(f"Comparación terminada, pero algunos modelos no cargaron: {failed}", WARN)
         else:
@@ -299,6 +353,24 @@ class ComparisonPanel(ctk.CTkFrame):
 
     def _set(self, key, name, text, color=TEXT):
         self.cells[(key, name)].configure(text=text, text_color=color)
+
+    def _identity_verdict(self, r, has_claim, claimed):
+        """
+        Mismas reglas que la pantalla principal. Devuelve (texto, color, verificado).
+          - sin «yo soy»                       -> no se acepta
+          - voz aceptada y el nombre coincide  -> identidad verificada
+          - voz aceptada pero es otra persona  -> "Tú no eres quien dices ser, eres X"
+          - voz rechazada                      -> "Tú no eres quien dices ser"
+        """
+        if r.status not in ("identificado", "rechazado"):
+            return "—", WARN, False
+        if not has_claim:
+            return "✖ No se detectó «yo soy»", BAD, False
+        if r.status == "identificado" and PhraseDetector.same_person(r.identified_as, claimed or ""):
+            return f"✔ Identidad verificada: {r.identified_as}", OK, True
+        if r.status == "identificado":
+            return f"✖ Tú no eres quien dices ser, eres {r.identified_as}", BAD, False
+        return "✖ Tú no eres quien dices ser", BAD, False
 
     def _fill_column(self, name, r):
         if r.status == "identificado":
@@ -315,14 +387,48 @@ class ComparisonPanel(ctk.CTkFrame):
             self._set("status", name, f"⚠ No disponible: {r.error[:70]}", WARN)
 
         if r.status in ("identificado", "rechazado"):
-            self._set("score", name, f"{r.score:.4f}")
-            matcher = self.runner.matchers.get(name)
-            self._set("threshold", name, f"{matcher.threshold:.2f}" if matcher else "—")
+            matcher = self.runner.matchers.get(name) if self.runner is not None else None
             self._set("seconds", name, f"{r.seconds:.3f} s")
+
+            if matcher is None:      # sin matcher no hay mínimos con qué comparar
+                self._set("score", name, f"{r.score:.4f}")
+                self._set("zscore", name, f"{r.z_score:.2f}")
+                self._set("margin", name, f"{r.margin:+.4f}")
+                return
+
+            # Las 3 condiciones: cada valor se compara con su mínimo
+            ok_score = r.score >= matcher.threshold         # 1. se parece lo suficiente
+            ok_z = r.z_score >= matcher.min_z_score         # 2. destaca entre los 30
+            ok_margin = r.margin >= matcher.min_margin      # 3. le gana al 2º lugar
+
+            self._set("score", name, f"{r.score:.4f}  {'✔' if ok_score else '✖'}", OK if ok_score else BAD)
+            self._set("threshold", name, f"{matcher.threshold:.2f}")
+            self._set("zscore", name,
+                      f"{r.z_score:.2f}  {'✔' if ok_z else '✖'}\n(mín. {matcher.min_z_score:g})",
+                      OK if ok_z else BAD)
+            self._set("margin", name,
+                      f"{r.margin:+.4f}  {'✔' if ok_margin else '✖'}\n(mín. {matcher.min_margin:g})",
+                      OK if ok_margin else BAD)
+
+            # Motivo: si se rechazó, dice cuál de las 3 condiciones falló
+            if r.status == "identificado":
+                self._set("reason", name, "Cumple los 3 criterios", OK)
+            else:
+                reasons = []
+                if not ok_score:
+                    reasons.append("la similitud no alcanzó el umbral")
+                if not ok_z:
+                    reasons.append("el Z-Score no alcanzó")
+                if not ok_margin:
+                    reasons.append("el margen no alcanzó")
+                if reasons:
+                    self._set("reason", name, "\n".join(f"No es: {m}" for m in reasons), BAD)
+                else:   # los valores mostrados están redondeados; el real quedó justo en el límite
+                    self._set("reason", name, "No es: quedó al límite de un criterio", BAD)
         elif r.status == "error":
             self._set("seconds", name, f"{r.seconds:.3f} s")
 
-    def _general_text(self, result):
+    def _general_text(self, result, identity_line=""):
         lines = []
         agreement = result.agreement()
         identified = result.identified_models()
@@ -337,6 +443,9 @@ class ComparisonPanel(ctk.CTkFrame):
             lines.append("• Ningún modelo identificó a nadie: los tres rechazaron la grabación.")
         else:
             lines.append("• Ningún modelo pudo llegar a una decisión.")
+
+        if identity_line:
+            lines.append(identity_line)
 
         best = result.highest_valid_similarity()
         lines.append(f"• Mayor similitud válida: {best.model_name} ({best.score:.4f}). "

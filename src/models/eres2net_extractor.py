@@ -35,10 +35,11 @@ class ERes2NetV2FeatureExtractor:
         # Mismo preprocesamiento que ECAPA: mono, 16 kHz, sin silencios, validaciones
         signal, sr = load_and_normalize_audio(file_path, target_sr=16000)
         audio = signal.squeeze(0).numpy()
-
-        inputs = self.feature_extractor(audio, sampling_rate=16000, return_tensors="pt")
+        #espectrograma
+        inputs = self.feature_extractor(audio, sampling_rate=16000, return_tensors="pt") 
         with torch.no_grad():
-            embedding_tensor = self.model(**inputs).embeddings.squeeze()
+            #Convierte el espectrograma en los 192 números. No está en tu código, se descarga
+            embedding_tensor = self.model(**inputs).embeddings.squeeze()#los 192 números
 
             norm = torch.norm(embedding_tensor, p=2)
             if norm > 0:

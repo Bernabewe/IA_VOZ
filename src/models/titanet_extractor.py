@@ -7,6 +7,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import time
+from typing import Any
 import torch
 from src.data.audio_processor import load_and_normalize_audio
 
@@ -41,8 +42,10 @@ class TitaNetFeatureExtractor:
         except Exception:
             pass
 
+        self.model: Any = None
         try:
-            self.model = nemo_asr.models.EncDecSpeakerLabelModel.from_pretrained(self.MODEL_NAME)
+            loaded_model = nemo_asr.models.EncDecSpeakerLabelModel.from_pretrained(self.MODEL_NAME)
+            self.model = loaded_model
         except Exception as e:
             raise RuntimeError(
                 f"No se pudo cargar TitaNet-Large ('{self.MODEL_NAME}'). "

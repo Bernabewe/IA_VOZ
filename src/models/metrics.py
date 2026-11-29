@@ -150,8 +150,7 @@ def evaluate_trials(trials, params):
         "min_dcf": compute_min_dcf(genuine, impostor) if have_scores else float("nan"),
     }
 
-
-def calibrate(trials):
+def calibrate(trials) -> tuple[dict, float]:
     """
     Busca (umbral, Z-score, margen) que minimiza el error balanceado en VALIDACIÓN:
         0.5 * FAR_desconocidos + 0.5 * (FRR + falsa_identificación)_conocidos
@@ -159,7 +158,8 @@ def calibrate(trials):
     """
     known = trials["true_idx"] >= 0
     n_known, n_unknown = int(known.sum()), int((~known).sum())
-    best_cost, best_params = None, None
+    best_cost = float("inf")
+    best_params = dict(DEFAULT_PARAMS)
     for tau in TAU_GRID:
         for z in Z_GRID:
             for margin in MARGIN_GRID:
@@ -169,7 +169,7 @@ def calibrate(trials):
                     cost = 0.5 * (known_err + f["false_accept"].sum() / n_unknown)
                 else:
                     cost = known_err
-                if best_cost is None or cost < best_cost - 1e-12:
+                if cost < best_cost - 1e-12:
                     best_cost = cost
                     best_params = {"threshold": float(tau), "min_z_score": float(z),
                                    "min_margin": float(margin)}

@@ -15,13 +15,16 @@ class ResNetFeatureExtractor:
 
         print("Cargando modelo ResNet...")
 
-        self.classifier = EncoderClassifier.from_hparams(
+        classifier = EncoderClassifier.from_hparams(
             source="speechbrain/spkrec-resnet-voxceleb",
             savedir="tmp_resnet_model",
             run_opts=run_opts,
             local_strategy=LocalStrategy.COPY
         )
+        if classifier is None:
+            raise RuntimeError("No se pudo cargar el modelo ResNet.")
 
+        self.classifier = classifier
         self.classifier.eval()
 
         print("Modelo ResNet cargado correctamente.")

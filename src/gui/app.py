@@ -335,6 +335,8 @@ class SpeakerRecognitionApp(ctk.CTk):
             get_microphone=self._get_microphone,
             can_start=self._can_start_comparison,
             on_busy_change=self._on_comparison_busy,
+            get_thresholds=self._get_thresholds,
+            get_detector=self._get_detector,
         )
         self.comparison_panel.pack(fill="x", padx=40, pady=(0, 28))
 
@@ -345,6 +347,14 @@ class SpeakerRecognitionApp(ctk.CTk):
         """Devuelve (id_del_dispositivo, etiqueta) del micrófono elegido arriba."""
         label = self.combo_mic.get()
         return self.devices_map.get(label), label
+
+    def _get_thresholds(self):
+        # >>> devuelve el umbral de CADA modelo, tal como lo dejaste en su slider
+        return dict(self.model_thresholds)
+    
+    def _get_detector(self):
+        # >>> entrega a la tabla el MISMO Whisper que ya cargó la pantalla principal
+        return self.detector    
 
     def _can_start_comparison(self):
         """El panel solo puede grabar si la app ya cargó y no está grabando ni cambiando de modelo."""

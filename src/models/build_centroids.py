@@ -47,6 +47,7 @@ def generate_speaker_centroids(manifest_path="dataset_manifest.csv", model_name=
         emb_list = []
 
         omitidos = 0
+        #recorre TODOS los audios de UNA persona
         for file_path in group["file_path"]:
             try:
                 emb = extractor.extract_embedding(file_path)
@@ -63,7 +64,8 @@ def generate_speaker_centroids(manifest_path="dataset_manifest.csv", model_name=
             continue
 
         stacked = torch.stack(emb_list)
-        mean_vector = torch.mean(stacked, dim=0)
+        mean_vector = torch.mean(stacked, dim=0) ## >>> aquí se suman todas las huellas y se dividen entre cuántas son:
+                                                ## >>> el PROMEDIO. Esa es la huella típica de la persona
         norm = torch.norm(mean_vector, p=2)
         if norm > 0:
             mean_vector = mean_vector / norm
