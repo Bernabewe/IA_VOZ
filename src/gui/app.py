@@ -10,8 +10,8 @@ if str(PROJECT_ROOT) not in sys.path:
 import threading
 import customtkinter as ctk
 from src.data.mic_recorder import list_input_devices, record_audio_to_wav
-from src.models.speaker_matcher import SpeakerMatcher
-from src.models.phrase_detector import PhraseDetector
+from src.recognition.speaker_matcher import SpeakerMatcher
+from src.recognition.phrase_detector import PhraseDetector
 from src.models.model_factory import MODEL_CONFIG, DEFAULT_MODEL, available_models
 from src.gui.comparison_view import ComparisonPanel
 

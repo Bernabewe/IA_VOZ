@@ -8,7 +8,6 @@ from speechbrain.inference.interfaces import Pretrained
 
 from src.data.audio_processor import load_and_normalize_audio
 
-
 class ResNetFeatureExtractor:
 
     def __init__(self, run_opts=None):

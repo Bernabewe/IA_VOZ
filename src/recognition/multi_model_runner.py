@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 
 from src.data.audio_processor import load_and_normalize_audio
 from src.models.model_factory import available_models
-from src.models.speaker_matcher import SpeakerMatcher
+from src.recognition.speaker_matcher import SpeakerMatcher
 
 CALIBRATION_PATH = "embeddings_db/calibration.json"   # lo escribe la evaluación (umbral por modelo)
 LOG_PATH = "results/comparison_log.csv"

@@ -36,8 +36,8 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 
-from src.models import metrics as M
-from src.models.eval_splits import build_splits, describe_split
+from src.evaluation import metrics as M
+from src.evaluation.eval_splits import build_splits, describe_split
 from src.models.model_factory import available_models, create_extractor
 
 RESULTS_DIR = "results"

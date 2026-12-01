@@ -37,7 +37,7 @@ import customtkinter as ctk
 
 from src.data.mic_recorder import record_audio_to_wav
 from src.models.model_factory import available_models
-from src.models.phrase_detector import PhraseDetector
+from src.recognition.phrase_detector import PhraseDetector
 
 # ---------------------------------------------------------------
 # Paleta (la misma de app.py)
@@ -276,7 +276,7 @@ class ComparisonPanel(ctk.CTkFrame):
             if self.runner is None:
                 self.after(0, lambda: self._set_status(
                     "Cargando los 3 modelos (solo la primera vez, puede tardar)...", WARN))
-                from src.models.multi_model_runner import MultiModelRunner   # import diferido
+                from src.recognition.multi_model_runner import MultiModelRunner  # import diferido
                 # calibration_path="" -> no se lee calibration.json: los umbrales los ponen los sliders
                 self.runner = MultiModelRunner(calibration_path="")
 

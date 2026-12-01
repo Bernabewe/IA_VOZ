@@ -11,7 +11,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import pandas as pd
 from src.models.model_factory import available_models
-from src.models.speaker_matcher import SpeakerMatcher
+from src.recognition.speaker_matcher import SpeakerMatcher
 
 
 def main():
