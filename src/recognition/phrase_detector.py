@@ -36,8 +36,8 @@ class PhraseDetector:
         Devuelve (hay_yo_soy, nombre_declarado).
         - hay_yo_soy: False si la frase no contiene "yo soy".
         - nombre_declarado: el hablante registrado que más se parece a lo que
-          dijo después de "yo soy" (tolerante a errores de transcripción),
-          o la palabra tal cual si no coincide con nadie.
+          dijo después de "yo soy". Prueba palabras sueltas y también 2 o 3 palabras
+          pegadas ("jose" + "luis" -> "joseluis"), tolerante a errores de transcripción.
         """
         norm_text = _norm(text)
         m = re.search(r"\byo\s*(?:soy|soi)\b\s*(.*)", norm_text)
@@ -48,13 +48,24 @@ class PhraseDetector:
         if not words:
             return True, ""
 
-        norm_to_orig = {_norm(s): s for s in known_speakers}
-        for w in words[:3]:  # revisa las primeras palabras tras "yo soy"
-            hit = difflib.get_close_matches(w, list(norm_to_orig), n=1, cutoff=0.75)
-            if hit:
-                return True, norm_to_orig[hit[0]]
+        # Nombres registrados sin espacios: "joseluis" (así se llama la carpeta)
+        key_to_orig = {_norm(s).replace(" ", ""): s for s in known_speakers}
+        keys = list(key_to_orig)
+
+        # Candidatos: 1, 2 o 3 palabras seguidas pegadas
+        best = None   # (parecido, nº de palabras, nombre)
+        first = words[:4]
+        for size in (1, 2, 3):
+            for i in range(len(first) - size + 1):
+                cand = "".join(first[i:i + size])
+                for key in difflib.get_close_matches(cand, keys, n=1, cutoff=0.75):
+                    score = difflib.SequenceMatcher(None, cand, key).ratio()
+                    if best is None or (score, size) > (best[0], best[1]):
+                        best = (score, size, key_to_orig[key])
+        if best:
+            return True, best[2]
         return True, words[0]
 
     @staticmethod
     def same_person(a: str, b: str) -> bool:
-        return _norm(a) == _norm(b)
+        return _norm(a).replace(" ", "") == _norm(b).replace(" ", "")
